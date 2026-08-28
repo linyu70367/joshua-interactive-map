@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-Hant">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="以地圖與事件時間軸探索約書亞記的重要地點、戰役與立約事件。">
+  <title>約書亞記互動歷史地圖</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="preconnect" href="https://unpkg.com">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet">
+  <link href="styles.css" rel="stylesheet">
+</head>
+
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">יְ</div>
+        <div>
+          <h1>約書亞記互動歷史地圖</h1>
+          <p>跨越約旦 · 征服迦南 · 承受應許</p>
+        </div>
+      </div>
+      <div class="chapter-badge">約書亞記 1–24 章</div>
+    </header>
+    <main class="app-shell">
+      <aside class="timeline-panel" aria-label="約書亞記事件時間軸">
+        <p class="eyebrow">Journey through Joshua</p>
+        <h2 class="panel-title">事件時間軸</h2>
+        <p class="panel-intro">選擇一個事件，地圖會帶你前往故事發生之處。</p>
+        <ol class="event-list" id="eventList">
+          <li v-if="loading" class="event-loading">正在展開歷史卷軸…</li>
+          <li v-for="(event, index) in events" :key="event.name" class="event-item"
+            :class="{ active: selectedIndex === index }">
+            <button class="event-btn" type="button" :aria-label="`前往${event.name}：${event.title}`"
+              @click="selectEvent(index)">
+              <span class="event-top"><span class="event-name">{{ numberLabel(index) }} {{ event.name }}</span><span
+                  class="event-ref">{{ event.ref }}</span></span>
+              <span class="event-sub">{{ event.title }}</span>
+            </button>
+          </li>
+          <li v-if="loadError" class="load-error">{{ loadError }}</li>
+        </ol>
+      </aside>
+      <section class="map-wrap" aria-label="約書亞記互動地圖">
+        <div id="map" class="map"></div>
+        <div class="legend">
+          <div class="legend-title">地圖圖例</div>
+          <div class="legend-row"><span class="legend-dot"></span>重要地點與事件</div>
+          <div class="legend-row">— — 行進路線</div>
+        </div>
+        <article v-if="selectedEvent" class="info-card" id="infoCard" aria-live="polite">
+          <button class="event-image-button" type="button" @click="openLightbox"
+            :aria-label="`放大查看${selectedEvent.name}圖片`">
+            <img :src="selectedEvent.image" :alt="selectedEvent.imageAlt" class="event-image">
+            <span class="zoom-label">放大圖片</span>
+          </button>
+          <div class="info-content">
+            <div class="info-head">
+              <div>
+                <div class="info-kicker">{{ numberLabel(selectedIndex) }} · {{ selectedEvent.name }}</div>
+                <h2>{{ selectedEvent.title }}</h2>
+              </div>
+              <div class="info-ref">{{ selectedEvent.ref }}</div>
+            </div>
+            <p class="info-text">{{ selectedEvent.text }}</p><span class="info-theme">主題：{{ selectedEvent.theme
+              }}</span>
+          </div>
+        </article>
+      </section>
+    </main>
+    <transition name="lightbox-fade">
+      <div v-if="lightboxOpen && selectedEvent" class="lightbox" role="dialog" aria-modal="true"
+        :aria-label="`${selectedEvent.name}圖片預覽`" @click.self="closeLightbox">
+        <button class="lightbox-close" type="button" aria-label="關閉圖片" @click="closeLightbox">×</button>
+        <figure class="lightbox-figure">
+          <img :src="selectedEvent.image" :alt="selectedEvent.imageAlt" class="lightbox-image">
+          <figcaption><strong>{{ selectedEvent.name }}</strong><span>{{ selectedEvent.title }} · {{ selectedEvent.ref
+              }}</span></figcaption>
+        </figure>
+      </div>
+    </transition>
+  </div>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const { createApp } = Vue;
+    createApp({
+      data() { return { events: [], selectedIndex: 0, markers: [], map: null, loading: true, loadError: '', lightboxOpen: false } },
+      computed: { selectedEvent() { return this.events[this.selectedIndex] || null } },
+      async mounted() {
+        window.addEventListener('keydown', this.handleKeydown);
+        try {
+          const response = await fetch('events.json');
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          this.events = await response.json();
+          await this.$nextTick();
+          this.initMap();
+        } catch (error) {
+          console.error(error);
+          this.loadError = '無法載入 events.json，請透過本機網站伺服器開啟此頁面。';
+        } finally { this.loading = false }
+      },
+      beforeUnmount() { window.removeEventListener('keydown', this.handleKeydown) },
+      methods: {
+        numberLabel(index) { return String(index + 1).padStart(2, '0') },
+        mapIcon(active = false) { return L.divIcon({ className: '', html: `<div class="bible-pin${active ? ' selected' : ''}"><span>✦</span></div>`, iconSize: [34, 34], iconAnchor: [17, 32], popupAnchor: [0, -31] }) },
+        initMap() {
+          this.map = L.map('map', { zoomControl: false }).setView([31.93, 35.34], 9);
+          L.control.zoom({ position: 'topright' }).addTo(this.map);
+          const street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(this.map);
+          const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: 'Tiles &copy; Esri' });
+          L.control.layers({ '一般地圖': street, '衛星影像': satellite }, null, { position: 'topleft', collapsed: false }).addTo(this.map);
+          const route = L.polyline(this.events.map(e => [e.lat, e.lng]), { color: '#b18435', weight: 3, opacity: .8, dashArray: '8 9' }).addTo(this.map);
+          this.events.forEach((event, index) => {
+            const marker = L.marker([event.lat, event.lng], { icon: this.mapIcon(index === 0), title: event.name, alt: event.name }).addTo(this.map).bindPopup(`<div class="popup-title">${event.name}</div><div class="popup-ref">${event.ref}</div><div>${event.title}</div>`);
+            marker.on('click', () => this.selectEvent(index, false)); this.markers.push(marker);
+          });
+          this.map.fitBounds(route.getBounds().pad(.12));
+        },
+        selectEvent(index, fly = true) {
+          this.selectedIndex = index;
+          this.markers.forEach((marker, i) => marker.setIcon(this.mapIcon(i === index)));
+          const event = this.events[index];
+          if (fly) this.map.flyTo([event.lat, event.lng], 11, { duration: 1.2 });
+          this.markers[index].openPopup();
+        },
+        openLightbox() { this.lightboxOpen = true; document.body.classList.add('lightbox-active') },
+        closeLightbox() { this.lightboxOpen = false; document.body.classList.remove('lightbox-active') },
+        handleKeydown(event) { if (event.key === 'Escape' && this.lightboxOpen) this.closeLightbox() }
+      }
+    }).mount('#app');
+  </script>
+</body>
+
+</html>
